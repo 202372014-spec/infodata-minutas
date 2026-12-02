@@ -14,6 +14,10 @@ return [
     |
     */
 
+    'sae_sync' => [
+        'token' => env('SAE_SYNC_TOKEN'),
+    ],
+
     'postmark' => [
         'key' => env('POSTMARK_API_KEY'),
     ],

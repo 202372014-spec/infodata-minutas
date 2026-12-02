@@ -24,6 +24,8 @@ class EmailDeliveryController extends Controller
                 'to' => implode(', ', $delivery->recipients ?? []),
                 'cc' => implode(', ', $delivery->copies ?? []),
                 'status' => $delivery->status,
+                'transport' => $delivery->transport,
+                'messageId' => $delivery->message_id,
                 'subject' => $delivery->subject,
                 'body' => $delivery->body,
                 'error' => $delivery->error_message ?? '',

@@ -10,6 +10,8 @@ let auditLogs = [];
 
 let serviceCatalog = new Map();
 let catalogRequest = 0;
+let catalogPageRequest = 0;
+let catalogPage = { page: 1, lastPage: 1, query: '' };
 
 const icon = (name) => `<svg class="icon"><use href="#i-${name}"/></svg>`;
 const byId = (id) => document.getElementById(id);
@@ -20,6 +22,7 @@ let toastTimer;
 let activeServiceSession = null;
 let serviceTimerInterval = null;
 let serviceTimerBaseline = null;
+let minuteDraft = null;
 
 function statusClass(status) {
     if (['Enviada', 'Enviado', 'Vigente', 'Activo'].includes(status)) return 'sent';
@@ -92,6 +95,7 @@ function showLogin() {
     auditLogs = [];
     selectedMailId = null;
     selectedMinuteId = null;
+    minuteDraft = null;
     ['minuteModal', 'resendModal', 'newMinuteModal'].forEach(closeModal);
     ['minuteDocument', 'resendData', 'settingsContent'].forEach((id) => byId(id).replaceChildren());
     byId('newMinuteForm').reset();
@@ -324,6 +328,8 @@ async function selectService() {
         form.elements[field].value = service?.[field] ?? '';
     }
     form.elements.sourceDate.value = formatServiceDate(service?.sourceDate);
+    form.elements.agreements.value = '';
+    form.elements.work.setCustomValidity('');
     if (!service) return;
     try {
         const payload = await requestJson(`/api/servicios/${encodeURIComponent(serviceId)}/sesion`);
@@ -357,39 +363,63 @@ async function changeServiceTimer(action, button) {
     }
 }
 
-async function openNewMinute() {
+async function loadServicePage(page, query) {
+    const select = byId('saeServiceSelect');
+    const status = byId('saeCatalogStatus');
+    const request = ++catalogPageRequest;
+    const previous = byId('saePreviousPage');
+    const next = byId('saeNextPage');
+    previous.disabled = true;
+    next.disabled = true;
+    status.textContent = 'Consultando documentos…';
+    try {
+        const params = new URLSearchParams({ page, q: query });
+        const { data, pagination } = await requestJson(`/api/servicios?${params}`);
+        if (request !== catalogPageRequest) return;
+
+        // Keep an active draft available when the user searches other pages.
+        const selected = serviceCatalog.get(select.value);
+        serviceCatalog = new Map(data.map((service) => [service.id, service]));
+        if (selected && !serviceCatalog.has(selected.id)) serviceCatalog.set(selected.id, selected);
+        select.replaceChildren(new Option(serviceCatalog.size ? 'Selecciona un documento' : 'Sin documentos disponibles', ''));
+        for (const service of serviceCatalog.values()) {
+            select.add(new Option(`${service.folio} · ${service.client}`, service.id));
+        }
+        select.value = selected?.id ?? '';
+        if (!selected) select.disabled = serviceCatalog.size === 0;
+
+        catalogPage = { ...pagination, query };
+        byId('saePagination').hidden = pagination.lastPage === 1;
+        byId('saePageNumber').textContent = `Página ${pagination.page} de ${pagination.lastPage}`;
+        status.textContent = pagination.total
+            ? `${pagination.total} documentos disponibles para generar una minuta.`
+            : (query ? 'No hay documentos que coincidan con la búsqueda.' : 'No hay documentos importados pendientes de minuta.');
+    } catch (error) {
+        if (request === catalogPageRequest) status.textContent = error.message;
+    } finally {
+        if (request === catalogPageRequest) {
+            previous.disabled = catalogPage.page <= 1;
+            next.disabled = catalogPage.page >= catalogPage.lastPage;
+        }
+    }
+}
+
+function openNewMinute() {
     const form = byId('newMinuteForm');
     const select = form.elements.sourceService;
-    const request = ++catalogRequest;
+    ++catalogRequest;
     form.reset();
     serviceCatalog.clear();
+    catalogPage = { page: 1, lastPage: 1, query: '' };
     applyServiceSession(null);
     select.replaceChildren(new Option('Consultando documentos…', ''));
     select.disabled = true;
+    byId('saePagination').hidden = true;
     byId('startServiceButton').disabled = true;
     byId('stopServiceButton').disabled = false;
-    byId('saeCatalogStatus').textContent = 'Consultando la base de servicios.';
     byId('newMinuteModal').classList.remove('is-hidden');
     document.body.style.overflow = 'hidden';
-    try {
-        const { data } = await requestJson('/api/servicios');
-        if (request !== catalogRequest) return;
-        serviceCatalog = new Map(data.map((service) => [service.id, service]));
-        select.replaceChildren(new Option(data.length ? 'Selecciona un documento' : 'Sin documentos disponibles', ''));
-        for (const service of data) {
-            select.add(new Option(`${service.folio} · ${service.client}`, service.id));
-        }
-        select.disabled = data.length === 0;
-        byId('saeCatalogStatus').textContent = data.length
-            ? 'Selecciona un documento para recuperar los datos de la atención.'
-            : 'No hay documentos importados pendientes de minuta.';
-        if (data.length) select.focus();
-    } catch (error) {
-        if (request === catalogRequest) {
-            select.replaceChildren(new Option('Consulta no disponible', ''));
-            byId('saeCatalogStatus').textContent = error.message;
-        }
-    }
+    loadServicePage(1, '');
 }
 
 function navigate(viewName) {
@@ -485,7 +515,14 @@ function openMinute(id) {
     const minute = minutes.find((item) => item.id === id);
     if (!minute) return;
     selectedMinuteId = id;
-    byId('minuteModalTitle').textContent = minute.id;
+    showMinuteDocument(minute);
+}
+
+function showMinuteDocument(minute, isDraft = false) {
+    byId('minuteModalTitle').textContent = isDraft ? `Revisar minuta ${minute.id}` : minute.id;
+    byId('minuteDownloadButton').classList.toggle('is-hidden', isDraft);
+    byId('minuteDraftReview').classList.toggle('is-hidden', !isDraft);
+    byId('minuteDraftActions').classList.toggle('is-hidden', !isDraft);
     const folio = escapeHtml(minute.id);
     byId('minuteDocument').innerHTML = `
         <article class="minute-document">
@@ -496,13 +533,49 @@ function openMinute(id) {
                 <section class="doc-section"><h4>Participantes</h4><div class="doc-data-grid"><div><span>Quién reporta</span><strong>${escapeHtml(minute.reporter)}</strong></div><div><span>Quién recibe</span><strong>${escapeHtml(minute.recipient)}</strong></div><div><span>Correo</span><strong>${escapeHtml(minute.email)}</strong></div></div></section>
                 <section class="doc-section"><h4>Falla reportada</h4><div class="doc-block red">${escapeHtml(minute.issue)}</div></section>
                 <section class="doc-section"><h4>Servicio realizado</h4><div class="doc-block">${escapeHtml(minute.work)}</div></section>
-                <section class="doc-section"><h4>Actividad pendiente</h4><div class="doc-block orange">${escapeHtml(minute.pending)}</div></section>
+                ${minute.agreements ? `<section class="doc-section"><h4>Acuerdos</h4><div class="doc-block">${escapeHtml(minute.agreements)}</div></section>` : ''}
+                <section class="doc-section"><h4>Actividad pendiente</h4><div class="doc-block orange">${escapeHtml(minute.pending || 'Sin actividades pendientes.')}</div></section>
                 <div class="signatures"><div>Firma del cliente</div><div>Firma del asesor</div></div>
-                <footer class="doc-foot"><span>Infodata · ${new Date().toLocaleDateString('es-MX')}</span><span>${folio} · Página 1 de 1</span></footer>
+                <footer class="doc-foot"><span>Sistema de Minutas Infodata</span><span>${folio}</span></footer>
             </div>
         </article>`;
     byId('minuteModal').classList.remove('is-hidden');
+    byId('minuteModal').querySelector('.modal').scrollTop = 0;
     document.body.style.overflow = 'hidden';
+}
+
+function openMinuteDraft(payload) {
+    const session = activeServiceSession;
+    const service = serviceCatalog.get(payload.sourceService);
+    const folio = `INF-SAE-${String(session.id).padStart(6, '0')}`;
+    const available = Number((service.available - payload.used).toFixed(2));
+    minuteDraft = payload;
+    selectedMinuteId = null;
+
+    byId('minuteDraftTo').textContent = payload.email;
+    byId('minuteDraftCc').textContent = byId('minuteDraftReview').dataset.cc || 'Sin copia';
+    byId('minuteDraftSubject').textContent = `Minuta de servicio ${folio} - ${service.client}`;
+    byId('minuteDraftAttachment').textContent = `${folio}.pdf`;
+
+    byId('newMinuteModal').classList.add('is-hidden');
+    showMinuteDocument({
+        ...service,
+        ...payload,
+        id: folio,
+        date: formatServiceDate(session.startedAt.slice(0, 10)),
+        start: session.startedAt.slice(11, 16),
+        end: session.endedAt.slice(11, 16),
+        actualDuration: humanTimerDisplay(session.elapsedSeconds),
+        discountedHours: payload.used,
+        availableBefore: service.available,
+        available,
+        remainingPercentage: Number(((available / service.contracted) * 100).toFixed(2)),
+        adviser: service.adviser || session.startedBy,
+        reporter: service.reporter || 'Sin registrar en SAE',
+        recipient: service.recipient || 'Contacto del cliente',
+        issue: service.issue || 'Sin registrar en SAE',
+    }, true);
+    byId('editMinuteDraft').focus();
 }
 
 function openResend(id) {
@@ -515,15 +588,26 @@ function openResend(id) {
 }
 
 function closeModal(id) {
+    const editDraft = id === 'minuteModal' && minuteDraft !== null;
+    if (editDraft && byId('confirmMinuteDraft').disabled) return;
+
     byId(id).classList.add('is-hidden');
     document.body.style.overflow = '';
     if (id === 'newMinuteModal') {
+        ++catalogPageRequest;
         catalogRequest++;
         stopTimerUpdates();
         activeServiceSession = null;
         serviceCatalog.clear();
         byId('newMinuteForm').reset();
         byId('saeServiceSelect').replaceChildren();
+    }
+
+    if (editDraft) {
+        minuteDraft = null;
+        byId('newMinuteModal').classList.remove('is-hidden');
+        document.body.style.overflow = 'hidden';
+        byId('generateMinuteButton').focus();
     }
 }
 
@@ -667,9 +751,20 @@ function initializeEvents() {
     ['minuteSearch', 'statusFilter', 'policyFilter'].forEach((id) => byId(id).addEventListener(id === 'minuteSearch' ? 'input' : 'change', filterMinutes));
     ['mailSearch', 'mailStatusFilter'].forEach((id) => byId(id).addEventListener(id === 'mailSearch' ? 'input' : 'change', renderMails));
     byId('saeServiceSelect').addEventListener('change', selectService);
+    const searchServices = () => loadServicePage(1, byId('saeServiceSearch').value.trim());
+    byId('saeSearchButton').addEventListener('click', searchServices);
+    byId('saeServiceSearch').addEventListener('keydown', (event) => {
+        if (event.key === 'Enter') {
+            event.preventDefault();
+            searchServices();
+        }
+    });
+    byId('saePreviousPage').addEventListener('click', () => loadServicePage(catalogPage.page - 1, catalogPage.query));
+    byId('saeNextPage').addEventListener('click', () => loadServicePage(catalogPage.page + 1, catalogPage.query));
     byId('startServiceButton').addEventListener('click', (event) => changeServiceTimer('iniciar', event.currentTarget));
     byId('stopServiceButton').addEventListener('click', (event) => changeServiceTimer('finalizar', event.currentTarget));
     byId('newMinuteForm').elements.used.addEventListener('input', (event) => event.target.setCustomValidity(''));
+    byId('newMinuteForm').elements.work.addEventListener('input', (event) => event.target.setCustomValidity(''));
 
     document.addEventListener('click', async (event) => {
         const minuteButton = event.target.closest('[data-minute]');
@@ -757,7 +852,7 @@ function initializeEvents() {
         }
     });
 
-    byId('newMinuteForm').addEventListener('submit', async (event) => {
+    byId('newMinuteForm').addEventListener('submit', (event) => {
         event.preventDefault();
         const form = event.currentTarget;
         const data = new FormData(form);
@@ -780,21 +875,35 @@ function initializeEvents() {
             return;
         }
 
+        if (!data.get('work').trim()) {
+            form.elements.work.setCustomValidity('Describe el servicio realizado.');
+            form.elements.work.reportValidity();
+            return;
+        }
+
         form.elements.used.setCustomValidity('');
-        const minuteToSave = {
+        openMinuteDraft({
             sessionId: Number(data.get('sessionId')),
             used: Number(discountedHours.toFixed(2)),
-            email: data.get('email').trim(),
+            email: data.get('email').trim().toLowerCase(),
             sourceService: data.get('sourceService'),
-        };
+            work: data.get('work').trim(),
+            agreements: data.get('agreements').trim(),
+            pending: data.get('pending').trim(),
+        });
+    });
 
-        const submitButton = byId('generateMinuteButton');
+    byId('confirmMinuteDraft').addEventListener('click', async (event) => {
+        const submitButton = event.currentTarget;
+        if (!minuteDraft || submitButton.disabled) return;
         submitButton.disabled = true;
-        form.elements.sourceService.disabled = true;
+        byId('editMinuteDraft').disabled = true;
 
         try {
-            const creationPayload = await saveMinuteToDatabase(minuteToSave);
+            const creationPayload = await saveMinuteToDatabase(minuteDraft);
             const savedMinute = creationPayload.data;
+            minuteDraft = null;
+            closeModal('minuteModal');
             minutes.unshift(savedMinute);
             applyServiceSession(null);
             byId('minuteSearch').value = '';
@@ -819,13 +928,19 @@ function initializeEvents() {
             }
         } catch (error) {
             showToast(error.message || 'No fue posible guardar la minuta.');
+        } finally {
             submitButton.disabled = false;
-            form.elements.sourceService.disabled = false;
+            byId('editMinuteDraft').disabled = false;
         }
     });
 
-    [byId('minuteModal'), byId('resendModal'), byId('newMinuteModal')].forEach((modal) => modal.addEventListener('click', (event) => { if (event.target === modal) closeModal(modal.id); }));
-    document.addEventListener('keydown', (event) => { if (event.key === 'Escape') { closeModal('minuteModal'); closeModal('resendModal'); closeModal('newMinuteModal'); } });
+    const modals = ['minuteModal', 'resendModal', 'newMinuteModal'].map(byId);
+    modals.forEach((modal) => modal.addEventListener('click', (event) => { if (event.target === modal) closeModal(modal.id); }));
+    document.addEventListener('keydown', (event) => {
+        if (event.key !== 'Escape') return;
+        const openModal = modals.find((modal) => !modal.classList.contains('is-hidden'));
+        if (openModal) closeModal(openModal.id);
+    });
 }
 
 renderDashboard();

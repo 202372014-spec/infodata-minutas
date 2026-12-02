@@ -259,6 +259,12 @@ tr:hover td.actions-cell { background: #fafcfc; }
 .modal { max-height: calc(100vh - 48px); overflow: auto; border-radius: 18px; background: #fff; box-shadow: 0 30px 80px rgba(0,0,0,.28); animation: modal-in .25s ease; }
 @keyframes modal-in { from { opacity: 0; transform: translateY(12px) scale(.98); } }
 .document-modal { width: min(920px, 100%); background: #e7ebee; }
+.minute-draft-review { margin: 16px 20px 0; padding: 14px 18px; border: 1px solid var(--line); border-radius: 10px; background: #fff; }
+.minute-draft-review h3 { margin: 0 0 8px; color: var(--navy); font-size: 14px; }
+.minute-draft-review dl { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 4px 16px; margin: 0; font-size: 12px; }
+.minute-draft-review dt { color: var(--muted); }
+.minute-draft-review dd { margin: 0; overflow-wrap: anywhere; }
+.minute-document .doc-block { white-space: pre-wrap; overflow-wrap: anywhere; }
 .modal-head { position: sticky; top: 0; z-index: 2; display: flex; align-items: center; justify-content: space-between; gap: 18px; padding: 15px 20px; border-bottom: 1px solid #dce2e6; background: rgba(255,255,255,.96); }
 .modal-head h2 { margin: 0; color: var(--navy); font-size: 17px; }.modal-head .eyebrow { margin-bottom: 3px; font-size: 8px; }.modal-head > div:last-child { display: flex; align-items: center; gap: 8px; }
 .minute-document { width: min(720px, calc(100% - 40px)); margin: 28px auto; background: #fff; box-shadow: var(--shadow); }
@@ -307,6 +313,10 @@ tr:hover td.actions-cell { background: #fafcfc; }
 .minute-form-grid textarea { min-height: 84px; }
 .service-picker { padding: 14px; border: 1px solid #d8e4e5; border-radius: 11px; background: #f7faf9; }
 .service-picker select { min-height: 46px; font-weight: 750; }
+.service-catalog-controls { display: flex; align-items: end; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; }
+.service-catalog-controls .form-field { flex: 1 1 200px; }
+.service-catalog-controls:last-child { align-items: center; margin: 10px 0 0; font-size: 11px; }
+.service-catalog-controls[hidden] { display: none; }
 .auto-section { border-color: #cfe0df; }
 .auto-badge { margin-left: auto; display: inline-flex; align-items: center; gap: 5px; padding: 6px 9px; border-radius: 8px; color: #27734e; background: #eaf6ef; font-size: 8px; letter-spacing: .04em; text-transform: uppercase; }
 .auto-badge .icon { width: 13px; height: 13px; }

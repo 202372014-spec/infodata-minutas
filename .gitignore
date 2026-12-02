@@ -26,6 +26,7 @@ Homestead.yaml
 Thumbs.db
 *.sqlite*
 *.sql
+!/scripts/sae/consulta-infodata.sql
 *.sql.gz
 *.db
 *.db-journal

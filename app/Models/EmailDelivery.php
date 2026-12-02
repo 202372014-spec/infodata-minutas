@@ -15,6 +15,8 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
     'subject',
     'body',
     'has_attachment',
+    'transport',
+    'message_id',
     'status',
     'error_message',
     'sent_at',

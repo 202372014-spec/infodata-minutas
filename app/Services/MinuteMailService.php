@@ -7,6 +7,7 @@ use App\Models\EmailDelivery;
 use App\Models\Minute;
 use App\Support\ServiceDuration;
 use Illuminate\Support\Facades\Mail;
+use RuntimeException;
 use Throwable;
 
 class MinuteMailService
@@ -15,6 +16,8 @@ class MinuteMailService
 
     public function send(Minute $minute): EmailDelivery
     {
+        $transport = (string) config('mail.default');
+        $simulated = in_array($transport, ['array', 'log'], true);
         $copies = array_values(array_filter([(string) config('minutes.minute_cc')]));
         $subject = "Minuta de servicio {$minute->folio} - {$minute->client_name}";
         $body = implode("\n", [
@@ -41,23 +44,28 @@ class MinuteMailService
             'copies' => $copies,
             'subject' => $subject,
             'body' => $body,
-            'has_attachment' => true,
+            'has_attachment' => false,
+            'transport' => $transport,
             'status' => 'Pendiente',
         ]);
 
         try {
             $pdfContents = $this->pdfGenerator->generate($minute);
+            $delivery->update(['has_attachment' => true]);
             $pendingMail = Mail::to($minute->recipient_email);
 
             if ($copies !== []) {
                 $pendingMail->cc($copies);
             }
 
-            $pendingMail->send(new MinuteServiceMail($minute, $pdfContents));
+            $sentMessage = $pendingMail->send(new MinuteServiceMail($minute, $pdfContents));
+            if (! $simulated && $sentMessage === null) {
+                throw new RuntimeException('El transporte de correo no confirmó la recepción del mensaje.');
+            }
 
-            $simulated = in_array(config('mail.default'), ['array', 'log'], true);
             $delivery->update([
                 'status' => $simulated ? 'Simulado' : 'Enviado',
+                'message_id' => $simulated ? null : $sentMessage?->getMessageId(),
                 'sent_at' => now(),
                 'error_message' => null,
             ]);

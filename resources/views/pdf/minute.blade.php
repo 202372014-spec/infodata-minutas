@@ -93,6 +93,11 @@
         <h2>Resultado obtenido / servicio realizado</h2>
         <div class="block">{{ $minute->work_performed }}</div>
 
+        @if ($minute->agreements)
+            <h2>Acuerdos</h2>
+            <div class="block">{{ $minute->agreements }}</div>
+        @endif
+
         <h2>Actividad pendiente</h2>
         <div class="block pending">{{ $minute->pending_activity ?: 'Sin actividades pendientes.' }}</div>
 

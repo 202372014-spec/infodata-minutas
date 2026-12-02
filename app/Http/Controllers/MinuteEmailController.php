@@ -32,6 +32,8 @@ class MinuteEmailController extends Controller
         $audit->record($request, 'minute.email_sent', 'minute', $minute->folio, [
             'deliveryId' => $delivery->id,
             'status' => $delivery->status,
+            'transport' => $delivery->transport,
+            'messageId' => $delivery->message_id,
         ]);
 
         return response()->json([
@@ -39,7 +41,10 @@ class MinuteEmailController extends Controller
                 ? 'El correo, su contenido y el PDF se generaron correctamente en modo de demostración.'
                 : 'La minuta y su PDF se enviaron correctamente.',
             'data' => [
+                'deliveryId' => $delivery->id,
                 'status' => $delivery->status,
+                'transport' => $delivery->transport,
+                'messageId' => $delivery->message_id,
                 'sentAt' => $delivery->sent_at?->format('d/m/Y H:i'),
             ],
         ]);

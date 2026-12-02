@@ -41,11 +41,17 @@ class SaeServiceIntegrationTest extends TestCase
             'id' => 'FOLIO-MANUAL',
             'client' => 'Nombre alterado',
             'availableBefore' => 999,
+            'work' => 'Se revisó la atención en campo.',
+            'agreements' => 'Confirmar el seguimiento con el cliente.',
+            'pending' => 'Entregar el resultado de la revisión.',
         ];
         $created = $this->postJson('/api/minutas', $payload)
             ->assertCreated()
             ->assertJsonPath('data.client', 'Cliente de prueba')
             ->assertJsonPath('data.available', 4.75)
+            ->assertJsonPath('data.work', $payload['work'])
+            ->assertJsonPath('data.agreements', $payload['agreements'])
+            ->assertJsonPath('data.pending', $payload['pending'])
             ->assertJsonPath('data.adviser', $user->name);
         $this->assertStringStartsWith('INF-SAE-', $created->json('data.id'));
 
@@ -82,6 +88,31 @@ class SaeServiceIntegrationTest extends TestCase
         $this->postJson('/api/servicios/NO-IMPORTADO/iniciar')->assertNotFound();
     }
 
+    public function test_service_catalog_paginates_and_filters_by_document_client_or_policy(): void
+    {
+        $rows = [];
+        for ($number = 1; $number <= 26; $number++) {
+            $rows[] = $this->source(sprintf('SAE-%03d', $number));
+        }
+        $rows[25]['client_name'] = 'Otro cliente';
+        $this->import($rows);
+
+        $this->actingAs(User::factory()->create(['role' => 'consultant', 'is_active' => true]));
+
+        $this->getJson('/api/servicios')->assertOk()
+            ->assertJsonCount(25, 'data')
+            ->assertJsonPath('pagination.total', 26)
+            ->assertJsonPath('pagination.lastPage', 2);
+        $this->getJson('/api/servicios?page=2')->assertOk()
+            ->assertJsonCount(1, 'data')
+            ->assertJsonPath('data.0.id', 'SAE-026');
+        $this->getJson('/api/servicios?q=sae-026')->assertOk()->assertJsonPath('pagination.total', 1);
+        $this->getJson('/api/servicios?q=Otro')->assertOk()->assertJsonPath('data.0.id', 'SAE-026');
+        $this->getJson('/api/servicios?q=POL-001')->assertOk()->assertJsonPath('pagination.total', 26);
+        $this->getJson('/api/servicios?q=sin-coincidencias')->assertOk()->assertJsonCount(0, 'data');
+        $this->getJson('/api/servicios?page=0')->assertUnprocessable()->assertJsonValidationErrors('page');
+    }
+
     public function test_the_snapshot_upload_requires_admin_and_reports_only_counts(): void
     {
         $send = fn () => $this->post('/api/servicios/importar', [
@@ -98,6 +129,40 @@ class SaeServiceIntegrationTest extends TestCase
         $send()->assertOk()->assertJsonPath('data.services', 1)->assertJsonPath('data.policies', 1);
         $this->assertDatabaseCount('sae_services', 1);
         $this->assertDatabaseHas('audit_logs', ['action' => 'sae.services_imported']);
+    }
+
+    public function test_the_connector_requires_a_configured_bearer_token_and_retries_without_duplicate_rows(): void
+    {
+        $token = str_repeat('s', 48);
+        $send = function (?string $bearer = null) {
+            $headers = ['Accept' => 'application/json'];
+
+            if ($bearer !== null) {
+                $headers['Authorization'] = "Bearer {$bearer}";
+            }
+
+            return $this->post('/api/integracion/sae', [
+                'file' => UploadedFile::fake()->createWithContent(
+                    'servicios.json',
+                    json_encode([$this->source('SAE-005')], JSON_THROW_ON_ERROR),
+                ),
+            ], $headers);
+        };
+
+        config(['services.sae_sync.token' => 'inseguro']);
+        $send('inseguro')->assertServiceUnavailable();
+
+        config(['services.sae_sync.token' => $token]);
+        $send()->assertUnauthorized();
+        $send(str_repeat('x', 48))->assertUnauthorized();
+        $this->assertDatabaseCount('sae_services', 0);
+
+        $send($token)->assertOk()->assertJsonPath('data.services', 1)->assertJsonPath('data.policies', 1);
+        $send($token)->assertOk();
+
+        $this->assertDatabaseCount('sae_services', 1);
+        $this->assertDatabaseCount('sae_policies', 1);
+        $this->assertDatabaseHas('audit_logs', ['action' => 'sae.connector_synced', 'user_id' => null]);
     }
 
     private function import(array $rows): void

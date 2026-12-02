@@ -31,6 +31,7 @@ class Minute extends Model
         'sent_at',
         'issue',
         'work_performed',
+        'agreements',
         'pending_activity',
     ];
 

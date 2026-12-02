@@ -131,7 +131,17 @@
         </div>
     </div>
 
-    <div class="modal-backdrop is-hidden" id="minuteModal" role="dialog" aria-modal="true" aria-labelledby="minuteModalTitle"><div class="modal document-modal"><div class="modal-head"><div><span class="eyebrow">Vista previa del documento</span><h2 id="minuteModalTitle">Minuta</h2></div><div><button class="button secondary" data-action="download"><svg class="icon"><use href="#i-download"/></svg>Descargar</button><button class="icon-button" data-close="minuteModal" aria-label="Cerrar"><svg class="icon"><use href="#i-x"/></svg></button></div></div><div id="minuteDocument"></div></div></div>
+    <div class="modal-backdrop is-hidden" id="minuteModal" role="dialog" aria-modal="true" aria-labelledby="minuteModalTitle">
+        <div class="modal document-modal">
+            <div class="modal-head"><div><span class="eyebrow">Vista previa del documento</span><h2 id="minuteModalTitle">Minuta</h2></div><div><button class="button secondary" id="minuteDownloadButton" data-action="download"><svg class="icon"><use href="#i-download"/></svg>Descargar</button><button class="icon-button" data-close="minuteModal" aria-label="Cerrar"><svg class="icon"><use href="#i-x"/></svg></button></div></div>
+            <section class="minute-draft-review is-hidden" id="minuteDraftReview" data-cc="{{ config('minutes.minute_cc') }}">
+                <h3>Datos del correo</h3>
+                <dl><dt>Para</dt><dd id="minuteDraftTo"></dd><dt>Copia</dt><dd id="minuteDraftCc"></dd><dt>Asunto</dt><dd id="minuteDraftSubject"></dd><dt>Adjunto</dt><dd id="minuteDraftAttachment"></dd></dl>
+            </section>
+            <div id="minuteDocument"></div>
+            <div class="form-modal-actions is-hidden" id="minuteDraftActions"><span>Confirma el contenido y los destinatarios.</span><div><button class="button secondary" id="editMinuteDraft" type="button" data-close="minuteModal">Volver a editar</button><button class="button primary" id="confirmMinuteDraft" type="button">{{ in_array(config('mail.default'), ['array', 'log'], true) ? 'Guardar y simular envío' : 'Guardar y enviar correo' }}</button></div></div>
+        </div>
+    </div>
     <div class="modal-backdrop is-hidden" id="resendModal" role="dialog" aria-modal="true" aria-labelledby="resendTitle"><div class="modal confirm-modal"><div class="confirm-icon"><svg class="icon"><use href="#i-send"/></svg></div><h2 id="resendTitle">¿Deseas reenviar esta minuta?</h2><p>La acción quedará registrada en la bitácora de correos.</p><div class="confirm-data" id="resendData"></div><div class="modal-actions"><button class="button secondary" data-close="resendModal">Cancelar</button><button class="button primary" id="confirmResend">Confirmar reenvío</button></div></div></div>
     <div class="modal-backdrop is-hidden" id="newMinuteModal" role="dialog" aria-modal="true" aria-labelledby="newMinuteTitle">
         <div class="modal form-modal">
@@ -140,7 +150,18 @@
                 <div class="form-modal-body">
                     <section class="form-section">
                         <div class="form-section-title"><div><h3>Control del tiempo de servicio</h3><p>Inicia el cronómetro al comenzar la atención y deténlo al finalizar.</p></div></div>
-                        <label class="form-field service-picker">Documento de Aspel SAE<select id="saeServiceSelect" name="sourceService" required disabled></select><small id="saeCatalogStatus" role="status"></small></label>
+                        <div class="service-picker">
+                            <div class="service-catalog-controls">
+                                <label class="form-field">Buscar documento<input type="search" id="saeServiceSearch" maxlength="120" placeholder="Folio, cliente o póliza"></label>
+                                <button class="button secondary" type="button" id="saeSearchButton">Buscar</button>
+                            </div>
+                            <label class="form-field">Documento de Aspel SAE<select id="saeServiceSelect" name="sourceService" required disabled></select><small id="saeCatalogStatus" role="status"></small></label>
+                            <div class="service-catalog-controls" id="saePagination" hidden>
+                                <button class="button secondary" type="button" id="saePreviousPage">Anterior</button>
+                                <span id="saePageNumber"></span>
+                                <button class="button secondary" type="button" id="saeNextPage">Siguiente</button>
+                            </div>
+                        </div>
                         <input name="sessionId" type="hidden">
                         <div class="service-timer" id="serviceTimer">
                             <div class="timer-status"><span class="timer-status-dot" id="timerStatusDot"></span><div><strong id="timerStatusTitle">Servicio sin iniciar</strong><small id="timerStatusText">Presiona “Iniciar servicio” cuando comience la atención.</small></div></div>
@@ -172,16 +193,17 @@
                     </section>
 
                     <section class="form-section">
-                        <div class="form-section-title"><div><h3>Revisión antes de generar</h3><p>Confirma las horas a descontar y el correo del destinatario.</p></div></div>
+                        <div class="form-section-title"><div><h3>Detalles de la atención</h3><p>Completa el trabajo realizado, los acuerdos y lo que falta atender.</p></div></div>
                         <div class="minute-form-grid">
                             <label class="form-field full">Falla o solicitud reportada <span class="field-source">Desde SAE</span><textarea name="issue" readonly required></textarea></label>
-                            <label class="form-field full">Servicio realizado <span class="field-source">Desde SAE</span><textarea name="work" readonly required></textarea></label>
-                            <label class="form-field full">Actividad pendiente <span class="field-source">Desde SAE</span><textarea name="pending" readonly required></textarea></label>
-                            <label class="form-field full editable-field">Correo del destinatario<input name="email" type="email" required><small>Verifica la dirección antes de generar la minuta.</small></label>
+                            <label class="form-field full editable-field">Servicio realizado<textarea name="work" maxlength="4000" required></textarea></label>
+                            <label class="form-field full editable-field">Acuerdos con el cliente<textarea name="agreements" maxlength="2000"></textarea></label>
+                            <label class="form-field full editable-field">Actividad pendiente<textarea name="pending" maxlength="2000"></textarea></label>
+                            <label class="form-field full editable-field">Correo del destinatario<input name="email" type="email" maxlength="180" required><small>Verifica la dirección antes de confirmar.</small></label>
                         </div>
                     </section>
                 </div>
-                <div class="form-modal-actions"><span>Al confirmar se guardarán el <strong>tiempo real</strong>, el <strong>tiempo descontado</strong> y las horas restantes.</span><div><button class="button secondary" type="button" data-close="newMinuteModal">Cancelar</button><button class="button primary" id="generateMinuteButton" type="submit" disabled><svg class="icon"><use href="#i-file"/></svg>Generar y preparar correo</button></div></div>
+                <div class="form-modal-actions"><span>Revisa la minuta y el correo antes de confirmar.</span><div><button class="button secondary" type="button" data-close="newMinuteModal">Cancelar</button><button class="button primary" id="generateMinuteButton" type="submit" disabled><svg class="icon"><use href="#i-file"/></svg>Revisar minuta y correo</button></div></div>
             </form>
         </div>
     </div>

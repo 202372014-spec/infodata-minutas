@@ -10,6 +10,7 @@ use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Mail;
+use Illuminate\Testing\TestResponse;
 use Tests\TestCase;
 
 class ServiceTimingAndDeliveryTest extends TestCase
@@ -133,6 +134,113 @@ class ServiceTimingAndDeliveryTest extends TestCase
             return $mail->hasTo('responsable@example.test')
                 && count($mail->attachments()) === 1;
         });
+    }
+
+    public function test_smtp_accepts_the_minute_and_persists_its_message_id(): void
+    {
+        $minute = $this->storedMinute();
+        [$response, $capture] = $this->sendToLocalSmtp($minute);
+
+        $response->assertOk()
+            ->assertJsonPath('data.status', 'Enviado')
+            ->assertJsonPath('data.transport', 'smtp');
+        $this->assertSame(250, $capture['code']);
+        $this->assertSame(['responsable@example.test', 'copia@example.test'], $capture['recipients']);
+        $this->assertSame(1, preg_match('/^Message-ID: <([^>]+)>/mi', $capture['message'], $id));
+        $response->assertJsonPath('data.messageId', $id[1]);
+
+        $this->assertStringContainsString('Servicio solicitado para validar el PDF.', quoted_printable_decode($capture['message']));
+        $this->assertSame(1, preg_match(
+            '/Content-Type: application\/pdf\b(.*?)\r\n\r\n([a-z0-9+\/=\r\n]+)(?=\r\n--)/is',
+            $capture['message'],
+            $attachment,
+        ));
+        $this->assertStringContainsString("{$minute->folio}.pdf", $attachment[1]);
+        $this->assertStringStartsWith('%PDF', base64_decode($attachment[2], true));
+
+        $this->assertDatabaseHas('email_deliveries', [
+            'id' => $response->json('data.deliveryId'),
+            'minute_id' => $minute->id,
+            'status' => 'Enviado',
+            'transport' => 'smtp',
+            'message_id' => $id[1],
+            'has_attachment' => true,
+        ]);
+        $this->assertNotNull($minute->emailDeliveries()->firstOrFail()->sent_at);
+        $this->assertSame('Enviada', $minute->refresh()->send_status);
+        $this->getJson('/api/correos')
+            ->assertJsonPath('data.0.messageId', $id[1]);
+    }
+
+    public function test_smtp_rejection_records_an_error_without_delivery_evidence(): void
+    {
+        $minute = $this->storedMinute();
+        [$response, $capture] = $this->sendToLocalSmtp($minute, reject: true);
+
+        $response->assertStatus(502);
+        $this->assertSame(550, $capture['code']);
+        $this->assertNull($capture['message']);
+
+        $delivery = $minute->emailDeliveries()->firstOrFail();
+        $this->assertSame('Error', $delivery->status);
+        $this->assertSame('smtp', $delivery->transport);
+        $this->assertStringContainsString('550', $delivery->error_message);
+        $this->assertNull($delivery->message_id);
+        $this->assertNull($delivery->sent_at);
+        $this->assertSame('Error', $minute->refresh()->send_status);
+    }
+
+    /** @return array{TestResponse, array} */
+    private function sendToLocalSmtp(Minute $minute, bool $reject = false): array
+    {
+        $capturePath = tempnam(sys_get_temp_dir(), 'minuta-smtp-');
+        $this->assertIsString($capturePath);
+        $process = null;
+
+        try {
+            $process = proc_open(
+                [
+                    PHP_BINARY, dirname(__DIR__).'/Support/local-smtp-receiver.php',
+                    $reject ? 'reject' : 'accept', $capturePath,
+                ],
+                [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']],
+                $pipes,
+            );
+            $this->assertIsResource($process);
+
+            $port = (int) fgets($pipes[1]);
+            $this->assertGreaterThan(0, $port, 'El receptor SMTP local no inició.');
+
+            config([
+                'minutes.minute_cc' => 'copia@example.test',
+                'mail.default' => 'smtp',
+                'mail.from.address' => 'minutas@example.test',
+                'mail.mailers.smtp' => [
+                    'transport' => 'smtp',
+                    'scheme' => 'smtp',
+                    'host' => '127.0.0.1',
+                    'port' => $port,
+                    'require_tls' => false,
+                    'timeout' => 4,
+                ],
+            ]);
+
+            $response = $this->postJson("/api/minutas/{$minute->folio}/enviar");
+            $this->assertSame('captured', trim((string) fgets($pipes[1])));
+            $capture = file_get_contents($capturePath);
+            $this->assertIsString($capture);
+
+            return [$response, json_decode($capture, true, flags: JSON_THROW_ON_ERROR)];
+        } finally {
+            if (is_resource($process)) {
+                foreach ($pipes as $pipe) {
+                    fclose($pipe);
+                }
+                proc_terminate($process);
+                proc_close($process);
+            }
+            unlink($capturePath);
+        }
     }
 
     private function completedSession(string $sourceService, int $elapsedSeconds): ServiceSession

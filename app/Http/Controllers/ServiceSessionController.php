@@ -14,6 +14,10 @@ class ServiceSessionController extends Controller
 {
     public function index(Request $request): JsonResponse
     {
+        $filters = $request->validate([
+            'q' => ['nullable', 'string', 'max:120'],
+            'page' => ['nullable', 'integer', 'min:1'],
+        ]);
         $user = $request->user();
         $available = SaeService::query()->available()->with('policy')->where(function ($services): void {
             $services->whereHas('policy', fn ($policy) => $policy->where('available_hours', '>', 0))
@@ -24,9 +28,26 @@ class ServiceSessionController extends Controller
             $available->whereDoesntHave('session', fn ($sessions) => $sessions->where('user_id', '!=', $user->id));
         }
 
+        $search = trim($filters['q'] ?? '');
+        if ($search !== '') {
+            $pattern = "%{$search}%";
+            $available->where(function ($services) use ($pattern): void {
+                $services->whereLike('source_folio', $pattern)
+                    ->orWhereLike('client_name', $pattern)
+                    ->orWhereHas('policy', fn ($policy) => $policy->whereLike('policy_number', $pattern));
+            });
+        }
+
+        $page = $available->orderByDesc('source_date')->orderBy('source_folio')->orderBy('id')
+            ->paginate(25, page: $filters['page'] ?? 1);
+
         return response()->json([
-            'data' => $available->orderByDesc('source_date')->orderBy('source_folio')->get()
-                ->map(fn (SaeService $service) => $service->frontendProfile()),
+            'data' => $page->getCollection()->map(fn (SaeService $service) => $service->frontendProfile()),
+            'pagination' => [
+                'page' => $page->currentPage(),
+                'lastPage' => $page->lastPage(),
+                'total' => $page->total(),
+            ],
         ]);
     }
 
@@ -134,7 +155,7 @@ class ServiceSessionController extends Controller
     {
         return DB::transaction(function () use ($request, $sourceService): ServiceSession {
             if (config('minutes.imported_services')) {
-                $service = SaeService::query()->available()->findOrFail($sourceService);
+                $service = SaeService::query()->available()->lockForUpdate()->findOrFail($sourceService);
                 $policy = SaePolicy::query()->lockForUpdate()->findOrFail($service->policy_id);
 
                 if ((float) $policy->available_hours <= 0) {

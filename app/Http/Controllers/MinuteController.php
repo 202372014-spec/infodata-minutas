@@ -88,13 +88,16 @@ class MinuteController extends Controller
             'sourceService' => ['required', 'string', 'max:60', 'unique:minutes,source_service'],
             'used' => ['required', 'numeric', 'decimal:0,2', 'between:0.01,9999.99'],
             'email' => ['nullable', 'email', 'max:180'],
+            'work' => ['sometimes', 'required', 'string', 'max:4000'],
+            'agreements' => ['nullable', 'string', 'max:2000'],
+            'pending' => ['nullable', 'string', 'max:2000'],
         ]);
 
         return DB::transaction(function () use ($request, $validated): Minute {
             $session = ServiceSession::query()->lockForUpdate()->findOrFail($validated['sessionId']);
             $this->validateCompletedSession($request, $session, $validated['sourceService']);
 
-            $service = SaeService::query()->available()->find($session->source_service);
+            $service = SaeService::query()->available()->lockForUpdate()->find($session->source_service);
 
             if (! $service) {
                 throw ValidationException::withMessages([
@@ -138,8 +141,11 @@ class MinuteController extends Controller
                 'service_status' => $service->service_status,
                 'send_status' => 'Pendiente',
                 'issue' => $service->issue ?: 'Sin registrar en SAE',
-                'work_performed' => $service->work ?: 'Sin registrar en SAE',
-                'pending_activity' => $service->pending ?: 'Sin registrar en SAE',
+                'work_performed' => $validated['work'] ?? ($service->work ?: 'Sin registrar en SAE'),
+                'agreements' => $validated['agreements'] ?? null,
+                'pending_activity' => array_key_exists('pending', $validated)
+                    ? ($validated['pending'] ?? 'Sin actividades pendientes.')
+                    : ($service->pending ?: 'Sin registrar en SAE'),
             ]);
         }, 3);
     }
@@ -162,8 +168,9 @@ class MinuteController extends Controller
             'email' => ['required', 'email', 'max:180'],
             'serviceStatus' => ['required', 'string', 'max:60'],
             'issue' => ['required', 'string'],
-            'work' => ['required', 'string'],
-            'pending' => ['nullable', 'string'],
+            'work' => ['required', 'string', 'max:4000'],
+            'agreements' => ['nullable', 'string', 'max:2000'],
+            'pending' => ['nullable', 'string', 'max:2000'],
         ]);
 
         $session = ServiceSession::query()->findOrFail($validated['sessionId']);
@@ -192,6 +199,7 @@ class MinuteController extends Controller
             'send_status' => 'Pendiente',
             'issue' => $validated['issue'],
             'work_performed' => $validated['work'],
+            'agreements' => $validated['agreements'] ?? null,
             'pending_activity' => $validated['pending'] ?? 'Sin actividades pendientes.',
         ]);
     }
@@ -282,6 +290,7 @@ class MinuteController extends Controller
             'sentAt' => $minute->sent_at?->format('d/m/Y H:i') ?? '—',
             'issue' => $minute->issue,
             'work' => $minute->work_performed,
+            'agreements' => $minute->agreements,
             'pending' => $minute->pending_activity ?: 'Sin actividades pendientes.',
             'pdfUrl' => route('minutes.pdf.download', $minute->folio),
         ];

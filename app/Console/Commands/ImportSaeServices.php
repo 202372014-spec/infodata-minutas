@@ -114,7 +114,20 @@ class ImportSaeServices extends Command
             }
 
             foreach ($services as $id => $service) {
-                SaeService::query()->updateOrCreate(['id' => $id], $service);
+                $existing = SaeService::query()->lockForUpdate()->find($id);
+
+                if (! $existing) {
+                    SaeService::query()->createOrFirst(['id' => $id], $service);
+
+                    continue;
+                }
+
+                if ($existing->policy_id !== $service['policy_id']
+                    && ($existing->session()->exists() || $existing->minute()->exists())) {
+                    unset($service['policy_id']);
+                }
+
+                $existing->update($service);
             }
         }, 3);
 
